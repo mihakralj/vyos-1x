@@ -16,6 +16,7 @@
 
 
 import os
+import subprocess
 import sys
 import time
 import typing
@@ -23,7 +24,7 @@ import vyos.opmode
 
 from tabulate import tabulate
 from vyos.configquery import ConfigTreeQuery
-from vyos.utils.process import cmdl, rc_cmd
+from vyos.utils.process import rc_cmd
 
 _dynamic_cache_file = r'/run/ddclient/ddclient.cache'
 
@@ -103,11 +104,23 @@ def _get_dynamic_host_records_formatted(data):
     output = tabulate(data_entries, header, numalign='left')
     return output
 
+def _read_recursor_statistics(*args: str) -> str:
+    command = ['/usr/bin/rec_control', '--config-dir=/run/pdns-recursor', *args]
+    if os.geteuid() != 0:
+        command = ['sudo', '-n', *command]
+    try:
+        return subprocess.run(command, capture_output=True, text=True,
+                              check=True, timeout=10).stdout.strip()
+    except subprocess.CalledProcessError as error:
+        detail = error.stderr.strip() or error.stdout.strip() or f'exit status {error.returncode}'
+    except (OSError, subprocess.TimeoutExpired) as error:
+        detail = str(error)
+    raise vyos.opmode.Error(f'Unable to read PowerDNS Recursor statistics: {detail}')
+
 def _get_forwarding_statistics_raw() -> dict:
-    command = cmdl(['rec_control', 'get-all'])
-    data = _forwarding_data_to_dict(command)
+    data = _forwarding_data_to_dict(_read_recursor_statistics('get-all'))
     data['cache-size'] = "{0:.2f} kbytes".format( int(
-        cmdl(['rec_control', 'get', 'cache-bytes'])) / 1024 )
+        _read_recursor_statistics('get', 'cache-bytes')) / 1024 )
     return data
 
 def _get_forwarding_statistics_formatted(data):
